@@ -1,0 +1,11 @@
+# build artifacts
+bin/
+obj/
+
+#user-specified files
+.vs
+*.user
+*.sou
+
+#Others
+*.log
