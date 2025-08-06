@@ -1,9 +1,10 @@
-﻿using System.Text.Json;
-using Spectre.Console;
+﻿using Spectre.Console;
 using Spectre.Console.Rendering;
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO.Ports;
+using System.Text.Json;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -15,10 +16,13 @@ namespace SprinklerController
         private const string ConfigFilePath = "config.json";
         int[][] schedule;
         public static TimeSpan startTime = new TimeSpan();
+        public static DateTime LastFileTimestamp;
 
 
         static void Main(string[] args)
         {
+            Console.Clear(); // Clear screen at the top of the new process
+            LastFileTimestamp = File.GetLastWriteTime("config.json");
             var config = LoadConfig(ConfigFilePath);
 
             var schedule = config.Schedule.Select(row => row.ToArray()).ToArray();
@@ -31,8 +35,8 @@ namespace SprinklerController
             Task.Run(() => RunDisplayLoop(schedule, todayRuns, lockObj));
             Task.Run(() => RunRelayLoop(todayRuns, lockObj));
 
-
-            Console.ReadLine(); // Keep the main thread alive
+            Thread.Sleep(Timeout.Infinite);
+            //Console.ReadLine(); // Keep the main thread alive
         }
 
         static SprinklerConfig LoadConfig(string path)
@@ -121,6 +125,17 @@ namespace SprinklerController
             {
                 while (true)
                 {
+                    //Look for Q or q from user to stop program
+                    if (Console.KeyAvailable)
+                    {
+                        if (Console.ReadKey(intercept: true).Key == ConsoleKey.Q)
+                        {
+                            Console.WriteLine($"{Environment.NewLine}");
+                            Console.WriteLine("Program stopped by user");
+                            Environment.Exit(0);
+                        }
+                    }
+
                     var layout = new Grid();
                     layout.AddColumn();
                     layout.AddColumn();
@@ -167,23 +182,21 @@ namespace SprinklerController
                     layout.AddRow(new Markup($"[blue]Today is {DateTime.Now:dddd}, StartTime {startTime}, Time {DateTime.Now.ToString("HH:mm:ss")}[/]"));
                     layout.AddRow(new Markup(status));
 
-                    // This will start a new process and immediatly kill the current one, effectively refreshing the console app
-                    //if (count++ > 2)
-                    //{
-                    //    Console.WriteLine($"{Environment.NewLine}");
-                    //    System.Diagnostics.Process.Start(Environment.ProcessPath!);
-                    //    Environment.Exit(0);
-                    //}
 
+                    // This will start a new process and immediatly kill the current one, effectively refreshing the console app
+                    if (File.GetLastWriteTime("config.json") > LastFileTimestamp)
+                    {
+                        //This works, if the json file is changed manually or by a HTTP call to the controller, the program will restart causing the file to reload.
+                        Console.WriteLine($"{Environment.NewLine}");
+                        Process.Start(Environment.ProcessPath!);
+                        Environment.Exit(0);
+                    }
 
                     ctx.UpdateTarget(layout);
                     Thread.Sleep(5000);
                 }
             });
         }
-
-
-
 
 
         static void RunRelayLoop(List<ValveRun> runs, object lockObj)
@@ -214,10 +227,6 @@ namespace SprinklerController
 
             while (true)
             {
-                var now = DateTime.Now.TimeOfDay;
-
-
-
 
                 /*
 
@@ -229,8 +238,7 @@ namespace SprinklerController
                     relay readall	Returns 8-bit hex status of all relays
                  */
 
-
-
+                var now = DateTime.Now.TimeOfDay;
 
 
                 lock (lockObj)
