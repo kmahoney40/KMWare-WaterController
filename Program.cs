@@ -32,6 +32,7 @@ namespace SprinklerController
             object lockObj = new object();
             List<ValveRun> todayRuns = BuildTodaySchedule(schedule, startTime);
 
+            Task.Run(() => RunKeyboardLoop(lockObj));
             Task.Run(() => RunDisplayLoop(schedule, todayRuns, lockObj));
             Task.Run(() => RunRelayLoop(todayRuns, lockObj));
 
@@ -125,18 +126,6 @@ namespace SprinklerController
             {
                 while (true)
                 {
-                    //Look for Q or q from user to stop program
-                    if (Console.KeyAvailable)
-                    {
-                        if (Console.ReadKey(intercept: true).Key == ConsoleKey.Q)
-                        {
-                            Console.WriteLine($"{Environment.NewLine}");
-                            Console.WriteLine("Program stopped by user");
-                            Environment.Exit(0);
-                        }
-                    }
-
-                    var layout = new Grid();
                     layout.AddColumn();
                     layout.AddColumn();
 
@@ -261,6 +250,47 @@ namespace SprinklerController
                     }
                 }
 
+                Thread.Sleep(1000);
+            }
+        }
+
+        static void RunKeyboardLoop(object lockObj)
+        {
+            while (true)
+            {
+
+                //Look for Q or q from user to stop program
+                if (Console.KeyAvailable)
+                {
+                    var key = Console.ReadKey(intercept: true).Key;
+                    //KMDB add case statement for up/down arrowsand left/right
+                    if (key == ConsoleKey.Q)
+                    {
+                        Console.WriteLine($"{Environment.NewLine}");
+                        Console.WriteLine("Program stopped by user");
+                        Environment.Exit(0);
+                    }
+                    if (key == ConsoleKey.M)
+                    {
+                        Console.WriteLine($"Manual mode");
+                    }
+                    if (key == ConsoleKey.UpArrow)
+                    {
+                        Console.WriteLine($"Up Arrow");
+                    }
+                    if (key == ConsoleKey.DownArrow)
+                    {
+                        Console.WriteLine($"Down Arrow");
+                    }
+                    if (key == ConsoleKey.LeftArrow)
+                    {
+                        Console.WriteLine($"Left Arrow");
+                    }
+                    if (key == ConsoleKey.RightArrow)
+                    {
+                        Console.WriteLine($"Right Arrow");
+                    }
+                }
                 Thread.Sleep(1000);
             }
         }
