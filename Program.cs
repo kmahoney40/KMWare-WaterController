@@ -9,6 +9,42 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
+
+/*
+ * SToP AND START THREADS
+ 1. Create a CancellationTokenSource in Main:
+CancellationTokenSource cts = new CancellationTokenSource();
+
+2. Pass the token to your loop method:
+Task.Run(() => RunDisplayLoop(schedule, todayRuns, lockObj, cts.Token));
+
+3. Update the loop method to honor the token:
+void RunDisplayLoop(Schedule schedule, List<Run> todayRuns, object lockObj, CancellationToken token)
+{
+    while (!token.IsCancellationRequested)
+    {
+        // your loop logic
+        Thread.Sleep(1000);
+    }
+
+    Console.WriteLine("Display loop stopped.");
+}
+
+4. To stop it, call:
+cts.Cancel();
+
+🧠 You can use the same token for all loops:
+
+Just pass the same cts.Token to each method.
+
+Let me know if you want to stop all loops on a key press like "Q".
+ * 
+ * 
+ * 
+*/
+
+
+
 namespace SprinklerController
 {
     internal class Program
@@ -17,7 +53,13 @@ namespace SprinklerController
         int[][] schedule;
         public static TimeSpan startTime = new TimeSpan();
         public static DateTime LastFileTimestamp;
-
+        //public static DateTime LastWriteTime;
+        public static DefaultLayout DL = new DefaultLayout();
+        public static ManualLayout ML = new ManualLayout();
+        public static DisplayMode Mode = DisplayMode.Default;
+        public static CancellationTokenSource ctsDefaultDisplay = new CancellationTokenSource();
+        //public static CancellationTokenSource ctsManualDisplay = new CancellationTokenSource();
+        public static string[] days = new[] { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
 
         static void Main(string[] args)
         {
@@ -32,9 +74,12 @@ namespace SprinklerController
             object lockObj = new object();
             List<ValveRun> todayRuns = BuildTodaySchedule(schedule, startTime);
 
-            Task.Run(() => RunKeyboardLoop(lockObj));
-            Task.Run(() => RunDisplayLoop(schedule, todayRuns, lockObj));
-            Task.Run(() => RunRelayLoop(todayRuns, lockObj));
+            //ctsManualDisplay.Cancel();
+
+            Task.Run(() => RunKeyboardLoop(schedule, todayRuns, lockObj));
+            Task.Run(() => RunDefaultDisplayLoop(schedule, todayRuns, lockObj, Mode, ctsDefaultDisplay.Token));
+            //Task.Run(() => RunManualDisplayLoop(schedule, todayRuns, lockObj, ctsManualDisplay.Token));
+            //Task.Run(() => RunRelayLoop(todayRuns, lockObj, ctsManualDisplay.Token));
 
             Thread.Sleep(Timeout.Infinite);
             //Console.ReadLine(); // Keep the main thread alive
@@ -118,77 +163,157 @@ namespace SprinklerController
             return list;
         }
 
-        static void RunDisplayLoop(int[][] schedule, List<ValveRun> todayRuns, object lockObj)
+        static void RunDefaultDisplayLoop(int[][] schedule, List<ValveRun> todayRuns, object lockObj, DisplayMode Mode, CancellationToken token)
         {
-            var days = new[] { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
+            //if (Mode == DisplayMode.Default)
+            //DL.DL(schedule, todayRuns, startTime, lockObj, Mode, token);
 
-            AnsiConsole.Live(new Panel("")).Start(ctx =>
+            Debug.WriteLine($"token.IsCancellationRequested {token.IsCancellationRequested}");
+            //while (!token.IsCancellationRequested)
             {
-                while (true)
+                AnsiConsole.Live(new Panel("")).Start(ctx =>
                 {
-                    layout.AddColumn();
-                    layout.AddColumn();
-
-                    var table = new Table().Border(TableBorder.Rounded);
-                    table.AddColumn("[yellow]Day[/]");
-                    for (int i = 0; i < schedule[0].Length; i++)
-                        table.AddColumn($"V{i + 1}");
-
-                    for (int day = 0; day < 7; day++)
+                    while (!token.IsCancellationRequested)
                     {
-                        var row = new List<IRenderable>
+                        var layout = new Grid();
+                        layout.AddColumn();
+                        layout.AddColumn();
+                        var m = Program.Mode;
+                        var table = new Table().Border(TableBorder.Rounded);
+                        table.AddColumn("[yellow]Day[/]");
+                        for (int i = 0; i < schedule[0].Length; i++)
+                            table.AddColumn($"V{i + 1}");
+
+                        for (int day = 0; day < 7; day++)
+                        {
+                            var row = new List<IRenderable>
                         {
                             new Markup(day == (int)DateTime.Now.DayOfWeek ? $"[bold green]{days[day]}[/]" : days[day])
                         };
 
-                        for (int valve = 0; valve < schedule[day].Length; valve++)
-                            row.Add(new Markup(schedule[day][valve] > 0 ? schedule[day][valve].ToString() : "-"));
+                            for (int valve = 0; valve < schedule[day].Length; valve++)
+                                row.Add(new Markup(schedule[day][valve] > 0 ? schedule[day][valve].ToString() : "-"));
 
-                        table.AddRow(row);
-                    }
+                            table.AddRow(row);
+                        }
 
-                    string status = "[gray]All valves are OFF[/]";
-                    var now = DateTime.Now.TimeOfDay;
+                        string status = "[gray]All valves are OFF[/]";
+                        var now = DateTime.Now.TimeOfDay;
 
-                    lock (lockObj)
-                    {
-                        foreach (var run in todayRuns)
+                        lock (lockObj)
                         {
-                            if (now >= run.Start && now < run.End)
+                            foreach (var run in todayRuns)
                             {
-                                var remaining = run.End - now;
-                                status = $"[green]Valve {run.ValveIndex + 1} is ON[/] ([bold]{(int)remaining.TotalMinutes}:{remaining.Seconds.ToString("D2")}[/] min remaining)";
-                                break;
+                                if (now >= run.Start && now < run.End)
+                                {
+                                    var remaining = run.End - now;
+                                    status = $"[green]Valve {run.ValveIndex + 1} is ON[/] ([bold]{(int)remaining.TotalMinutes}:{remaining.Seconds.ToString("D2")}[/] min remaining)";
+                                    break;
+                                }
                             }
                         }
+
+                        var panel = new Panel(table)
+                            .Header("Sprinkler Schedule")
+                            .Expand();
+
+                        layout.AddRow(panel);
+                        layout.AddRow(new Markup($"[blue]Today is {DateTime.Now:dddd}, StartTime {startTime}, Time {DateTime.Now.ToString("HH:mm:ss")}[/]"));
+                        layout.AddRow(new Markup(status));
+
+
+                        ctx.UpdateTarget(layout);
+                        Thread.Sleep(5000);
                     }
-
-                    var panel = new Panel(table)
-                        .Header("Sprinkler Schedule")
-                        .Expand();
-
-                    layout.AddRow(panel);
-                    layout.AddRow(new Markup($"[blue]Today is {DateTime.Now:dddd}, StartTime {startTime}, Time {DateTime.Now.ToString("HH:mm:ss")}[/]"));
-                    layout.AddRow(new Markup(status));
+                });
+            }
 
 
-                    // This will start a new process and immediatly kill the current one, effectively refreshing the console app
-                    if (File.GetLastWriteTime("config.json") > LastFileTimestamp)
-                    {
-                        //This works, if the json file is changed manually or by a HTTP call to the controller, the program will restart causing the file to reload.
-                        Console.WriteLine($"{Environment.NewLine}");
-                        Process.Start(Environment.ProcessPath!);
-                        Environment.Exit(0);
-                    }
 
-                    ctx.UpdateTarget(layout);
-                    Thread.Sleep(5000);
-                }
-            });
+
+
+
+
+            //if (Mode == DisplayMode.Manual)
+            //    DL.ML(schedule, todayRuns, startTime, lockObj, Mode, token);
+
+            //else
+            //ML.ManualDisplay(schedule, lockObj);
+
+            //var days = new[] { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
+
+            //AnsiConsole.Live(new Panel("")).Start(ctx =>
+            //{
+            //    while (true)
+            //    {
+            //        var layout = new Grid();
+            //        layout.AddColumn();
+            //        layout.AddColumn();
+
+            //        var table = new Table().Border(TableBorder.Rounded);
+            //        table.AddColumn("[yellow]Day[/]");
+            //        for (int i = 0; i < schedule[0].Length; i++)
+            //            table.AddColumn($"V{i + 1}");
+
+            //        for (int day = 0; day < 7; day++)
+            //        {
+            //            var row = new List<IRenderable>
+            //            {
+            //                new Markup(day == (int)DateTime.Now.DayOfWeek ? $"[bold green]{days[day]}[/]" : days[day])
+            //            };
+
+            //            for (int valve = 0; valve < schedule[day].Length; valve++)
+            //                row.Add(new Markup(schedule[day][valve] > 0 ? schedule[day][valve].ToString() : "-"));
+
+            //            table.AddRow(row);
+            //        }
+
+            //        string status = "[gray]All valves are OFF[/]";
+            //        var now = DateTime.Now.TimeOfDay;
+
+            //        lock (lockObj)
+            //        {
+            //            foreach (var run in todayRuns)
+            //            {
+            //                if (now >= run.Start && now < run.End)
+            //                {
+            //                    var remaining = run.End - now;
+            //                    status = $"[green]Valve {run.ValveIndex + 1} is ON[/] ([bold]{(int)remaining.TotalMinutes}:{remaining.Seconds.ToString("D2")}[/] min remaining)";
+            //                    break;
+            //                }
+            //            }
+            //        }
+
+            //        var panel = new Panel(table)
+            //            .Header("Sprinkler Schedule")
+            //            .Expand();
+
+            //        layout.AddRow(panel);
+            //        layout.AddRow(new Markup($"[blue]Today is {DateTime.Now:dddd}, StartTime {startTime}, Time {DateTime.Now.ToString("HH:mm:ss")}[/]"));
+            //        layout.AddRow(new Markup(status));
+
+
+            //        // This will start a new process and immediatly kill the current one, effectively refreshing the console app
+            //        if (File.GetLastWriteTime("config.json") > LastFileTimestamp)
+            //        {
+            //            //This works, if the json file is changed manually or by a HTTP call to the controller, the program will restart causing the file to reload.
+            //            Console.WriteLine($"{Environment.NewLine}");
+            //            Process.Start(Environment.ProcessPath!);
+            //            Environment.Exit(0);
+            //        }
+
+            //        ctx.UpdateTarget(layout);
+            //        Thread.Sleep(5000);
+            //    }
+            //});
         }
 
+        static void RunManualDisplayLoop(int[][] schedule, List<ValveRun> todayRuns, object lockObj, CancellationToken token)
+        {
+            ML.ManualDisplay(schedule, Mode, lockObj, token);
+        }
 
-        static void RunRelayLoop(List<ValveRun> runs, object lockObj)
+        static void RunRelayLoop(List<ValveRun> runs, object lockObj, CancellationToken token)
         {
             using var relayPort = new SerialPort("COM3", 9600); // Adjust as needed
             relayPort.Handshake = Handshake.None;  // <- This sets flow control to "None"
@@ -254,11 +379,10 @@ namespace SprinklerController
             }
         }
 
-        static void RunKeyboardLoop(object lockObj)
+        static void RunKeyboardLoop(int[][] schedule, List<ValveRun> todayRuns, object lockObj)
         {
             while (true)
             {
-
                 //Look for Q or q from user to stop program
                 if (Console.KeyAvailable)
                 {
@@ -272,7 +396,30 @@ namespace SprinklerController
                     }
                     if (key == ConsoleKey.M)
                     {
-                        Console.WriteLine($"Manual mode");
+                        if (Mode == DisplayMode.Default)
+                        {
+                            Mode = DisplayMode.Manual;
+                            //ctsDefaultDisplay.Cancel();
+                            //ctsDefaultDisplay.Dispose();
+                            Console.Clear();
+                            Console.WriteLine($"Manual mode");
+                            //ctsManualDisplay = new CancellationTokenSource();
+                            // run ManualLoop
+                            //Task.Run(() => RunManualDisplayLoop(schedule, todayRuns, lockObj, ctsManualDisplay.Token));
+                        }
+                        else
+                        {
+                            Mode = DisplayMode.Default;
+                            //ctsManualDisplay.Cancel();
+                            //ctsManualDisplay.Dispose();
+                            //ctsDefaultDisplay = new CancellationTokenSource();
+                            //Debug.WriteLine(ctsDefaultDisplay.IsCancellationRequested);
+                            Console.Clear();
+                            Console.WriteLine($"Default mode");
+                            //ctsDefaultDisplay = new CancellationTokenSource();
+                            //Task.Run(() => RunDefaultDisplayLoop(schedule, todayRuns, lockObj, Mode, ctsDefaultDisplay.Token));
+                        }
+                        //Console.WriteLine($"Manual mode");
                     }
                     if (key == ConsoleKey.UpArrow)
                     {
@@ -295,6 +442,12 @@ namespace SprinklerController
             }
         }
     }
+
+    public enum DisplayMode
+    {
+        Default,
+        Manual
+    };
 
     class SprinklerConfig
     {
